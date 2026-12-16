@@ -118,7 +118,7 @@ export class MediaPipeVisionDetector {
     this.rollingInferenceMs = 0
 
     try {
-      const worker = new Worker(new URL('../workers/vision.worker.ts', import.meta.url), { type: 'module' })
+      const worker = new Worker(new URL('../workers/vision.worker.ts?v=3', import.meta.url), { type: 'module' })
       this.worker = worker
       worker.onmessage = event => this.handleMessage(generation, event.data as DetectorWorkerResponse)
       worker.onerror = event => {
