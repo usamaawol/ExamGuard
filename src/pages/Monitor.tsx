@@ -75,7 +75,15 @@ export default function Monitor() {
     detectorProcessedFrame.current = true
     setDetectorError(null)
     setVisionFrame(frame)
-    setDiagnostics(frame.diagnostics)
+    if (frame.diagnostics) {
+      setDiagnostics(frame.diagnostics)
+    } else {
+      setDiagnostics({
+        face: { status: 'error', lastInferenceMs: null, error: 'Stale worker detected. Hard-refresh the page (Ctrl+Shift+R).' },
+        hands: { status: 'error', lastInferenceMs: null, error: 'Stale worker detected. Hard-refresh the page (Ctrl+Shift+R).' },
+        objects: { status: 'error', lastInferenceMs: null, error: 'Stale worker detected. Hard-refresh the page (Ctrl+Shift+R).' }
+      })
+    }
     setDetectorStatus('running')
 
     const kinds: EventKind[] = []
