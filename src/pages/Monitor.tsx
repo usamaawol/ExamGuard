@@ -9,7 +9,7 @@ import { EVENT_META } from '../components/eventMeta'
 import { useSession } from '../lib/session'
 import { PITCH_LIMIT, YAW_LIMIT } from '../lib/detector'
 import type { SampleFrame, VisionDiagnostics, VisionFrame } from '../lib/detector'
-import { EXAMS, sampleFrame } from '../data/mock'
+import { sampleFrame } from '../data/mock'
 import { mmss } from '../lib/format'
 import type { EventKind, SessionEvent } from '../types'
 
@@ -27,7 +27,6 @@ const classifySample = (frame: SampleFrame): EventKind[] => {
 
 export default function Monitor() {
   const { camera, candidate, detector, finish } = useSession()
-  const exam = EXAMS.find(e => e.id === candidate.examId)!
   const [mode, setMode] = useState<Mode>('live')
   const [speed, setSpeed] = useState(1)
   const [sample, setSample] = useState<SampleFrame | null>(null)
@@ -233,7 +232,6 @@ export default function Monitor() {
     setMode(nextMode)
   }
 
-  const remaining = exam.durationMin * 60 - elapsed
   const active = events.filter(event => (
     event.durationSec === null && !dismissed.includes(event.id)
   ))
@@ -297,7 +295,6 @@ export default function Monitor() {
           : 'detector-waiting'
     finish({
       candidate,
-      exam,
       startedAt: startedAt.current,
       elapsedSec: t,
       events: done,
@@ -309,14 +306,14 @@ export default function Monitor() {
   return (
     <Shell right={
       <div className="flex items-center gap-2 sm:gap-3">
-        <span className={`tnum inline-flex items-center gap-1.5 rounded-lg bg-ink/5 px-3 py-1.5 text-sm font-semibold ${remaining < 300 ? 'text-alarm' : ''}`}><Timer size={15} />{mmss(remaining)}<span className="hidden font-normal text-graphite sm:inline">left</span></span>
+        <span className="tnum inline-flex items-center gap-1.5 rounded-lg bg-ink/5 px-3 py-1.5 text-sm font-semibold"><Timer size={15} />{mmss(elapsed)}<span className="hidden font-normal text-graphite sm:inline">elapsed</span></span>
         <Button variant="danger" onClick={() => setConfirming(true)} icon={<Square size={14} />} className="py-1.5">End exam</Button>
       </div>
     }>
       <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="font-display text-2xl font-bold sm:text-3xl">{exam.title}</h1>
-          <p className="text-graphite">{candidate.name} · {candidate.studentId}</p>
+          <h1 className="font-display text-2xl font-bold sm:text-3xl">Exam session</h1>
+          <p className="text-graphite">{candidate.name}{candidate.studentId ? ` · ${candidate.studentId}` : ''}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <div className="inline-flex rounded-lg border border-line bg-paper p-0.5 text-sm font-semibold" role="group" aria-label="Data source">

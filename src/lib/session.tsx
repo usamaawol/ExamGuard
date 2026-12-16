@@ -27,7 +27,7 @@ export const useSession = () => {
   return c
 }
 
-const empty: Candidate = { name: '', studentId: '', examId: '' }
+const empty: Candidate = { name: '', studentId: '' }
 const fromHash = (): Route => {
   const h = window.location.hash.replace('#/', '') as Route
   return ROUTES.includes(h) ? h : 'welcome'

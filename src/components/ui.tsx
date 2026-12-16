@@ -27,12 +27,8 @@ export function Badge({ tone = 'neutral', children, icon }: { tone?: Tone; child
 
 export function Logo({ onClick }: { onClick?: () => void }) {
   return (
-    <button onClick={onClick} className="flex items-center gap-2.5" aria-label="ExamGuard home">
-      <svg width="28" height="28" viewBox="0 0 28 28" fill="none" aria-hidden>
-        <path d="M3 10V5a2 2 0 0 1 2-2h5M18 3h5a2 2 0 0 1 2 2v5M25 18v5a2 2 0 0 1-2 2h-5M10 25H5a2 2 0 0 1-2-2v-5" stroke="#14213D" strokeWidth="2.4" strokeLinecap="round" />
-        <circle cx="14" cy="14" r="3.4" fill="#14213D" />
-      </svg>
-      <span className="font-display text-xl font-bold tracking-tight">ExamGuard</span>
+    <button onClick={onClick} className="flex items-center" aria-label="ExamGuard home">
+      <img src="/logo.jpg" alt="ExamGuard" className="h-11 w-auto mix-blend-multiply" />
     </button>
   )
 }

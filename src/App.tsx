@@ -10,7 +10,7 @@ const Summary = lazy(() => import('./pages/Summary'))
 export default function App() {
   const { route, candidate, camera, summary, go } = useSession()
   // Guard rails so a refreshed or hand-typed URL can't land on a page missing its data.
-  const ready = candidate.name && candidate.studentId && candidate.examId
+  const ready = Boolean(candidate.name.trim())
   useEffect(() => {
     if (route === 'monitor' && ready && !camera.stream) go('camera')
   }, [route, ready, camera.stream, go])

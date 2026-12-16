@@ -29,7 +29,7 @@ export function sampleFrame(t: number): SampleFrame {
 const ev = (id: string, kind: SessionEvent['kind'], startSec: number, durationSec: number): SessionEvent => ({ id, kind, startSec, durationSec })
 
 export const sampleSummary: SessionSummary = {
-  candidate: { name: 'Sample Student', studentId: 'UGR/0000/14', examId: 'hci-mid' },
+  candidate: { name: 'Sample Student', studentId: 'UGR/0000/14' },
   exam: EXAMS[0],
   startedAt: '2026-12-15T08:30:00',
   elapsedSec: 5280,

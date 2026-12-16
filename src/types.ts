@@ -9,13 +9,13 @@ export interface SessionEvent {
   durationSec: number | null
 }
 
-export interface Candidate { name: string; studentId: string; examId: string }
+export interface Candidate { name: string; studentId?: string }
 
 export interface Exam { id: string; title: string; durationMin: number; room: string }
 
 export interface SessionSummary {
   candidate: Candidate
-  exam: Exam
+  exam?: Exam
   startedAt: string
   elapsedSec: number
   events: SessionEvent[]

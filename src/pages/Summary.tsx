@@ -41,7 +41,8 @@ export default function Summary() {
 
   const download = () => {
     const blob = new Blob([JSON.stringify(s, null, 2)], { type: 'application/json' })
-    const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: `examguard-session-${s.candidate.studentId.replace(/\W/g, '-')}.json` })
+    const fileKey = (s.candidate.studentId || s.candidate.name || 'candidate').replace(/\W/g, '-')
+    const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: `examguard-session-${fileKey}.json` })
     a.click(); URL.revokeObjectURL(a.href)
   }
 
@@ -57,7 +58,7 @@ export default function Summary() {
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="font-display text-3xl font-bold sm:text-4xl">Session summary</h1>
-          <p className="mt-1 text-graphite">{s.candidate.name} · {s.candidate.studentId} · {s.exam.title}</p>
+          <p className="mt-1 text-graphite">{s.candidate.name}{s.candidate.studentId ? ` · ${s.candidate.studentId}` : ''}{s.exam ? ` · ${s.exam.title}` : ''}</p>
         </div>
         <Badge tone={sample || detectorWaiting ? 'caution' : 'ok'}>{sourceLabel[s.source]}</Badge>
       </div>
