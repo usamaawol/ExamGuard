@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ArrowRight, Camera, CheckCircle2, Lock, RefreshCw } from 'lucide-react'
 import { Shell } from '../components/Shell'
 import { Viewfinder } from '../components/Viewfinder'
@@ -22,11 +22,17 @@ const help: Record<string, string> = {
 }
 
 export default function CameraCheck() {
-  const { camera, go } = useSession()
+  const { camera, detector, go } = useSession()
   const [checks, setChecks] = useState([false, false])
   const granted = camera.status === 'granted'
   const m = messages[camera.status]
   const items = ['My face sits inside the dashed guide.', 'My face is evenly lit and nothing covers it.']
+
+  useEffect(() => {
+    if (granted) {
+      detector.preload()
+    }
+  }, [granted, detector])
 
   return (
     <Shell right={<Steps current={2} />}>

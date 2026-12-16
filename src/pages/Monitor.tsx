@@ -7,7 +7,7 @@ import { Timeline } from '../components/Timeline'
 import { Badge, Button } from '../components/ui'
 import { EVENT_META } from '../components/eventMeta'
 import { useSession } from '../lib/session'
-import { MediaPipeVisionDetector, PITCH_LIMIT, YAW_LIMIT } from '../lib/detector'
+import { PITCH_LIMIT, YAW_LIMIT } from '../lib/detector'
 import type { SampleFrame, VisionDiagnostics, VisionFrame } from '../lib/detector'
 import { EXAMS, sampleFrame } from '../data/mock'
 import { mmss } from '../lib/format'
@@ -26,12 +26,13 @@ const classifySample = (frame: SampleFrame): EventKind[] => {
 }
 
 export default function Monitor() {
-  const { camera, candidate, finish } = useSession()
+  const { camera, candidate, detector, finish } = useSession()
   const exam = EXAMS.find(e => e.id === candidate.examId)!
   const [mode, setMode] = useState<Mode>('live')
   const [speed, setSpeed] = useState(1)
   const [sample, setSample] = useState<SampleFrame | null>(null)
   const [visionFrame, setVisionFrame] = useState<VisionFrame | null>(null)
+  const [panelFrame, setPanelFrame] = useState<VisionFrame | null>(null)
   const [detectorStatus, setDetectorStatus] = useState<'idle' | 'initializing' | 'ready' | 'running' | 'error'>('idle')
   const [detectorError, setDetectorError] = useState<string | null>(null)
   const [diagnostics, setDiagnostics] = useState<VisionDiagnostics | null>(null)
@@ -39,6 +40,7 @@ export default function Monitor() {
   const [elapsed, setElapsed] = useState(0)
   const [events, setEvents] = useState<SessionEvent[]>([])
   const [dismissed, setDismissed] = useState<string[]>([])
+  const [peopleChange, setPeopleChange] = useState<string | null>(null)
   const [confirming, setConfirming] = useState(false)
   const [video, setVideo] = useState<HTMLVideoElement | null>(null)
 
@@ -48,6 +50,13 @@ export default function Monitor() {
   const elapsedRef = useRef(0)
   const detectorProcessedFrame = useRef(false)
   const headTurnSinceMs = useRef<number | null>(null)
+  const peopleChangeTimeout = useRef<number | null>(null)
+  const lastPanelSyncMs = useRef(0)
+  const lastPanelCounts = useRef({ faces: -1, hands: -1, objects: -1, flagged: -1 })
+
+  useEffect(() => () => {
+    if (peopleChangeTimeout.current !== null) window.clearTimeout(peopleChangeTimeout.current)
+  }, [])
 
   const recordEvents = useCallback((activeKinds: EventKind[], t: number) => {
     const active = new Set(activeKinds)
@@ -75,16 +84,34 @@ export default function Monitor() {
     detectorProcessedFrame.current = true
     setDetectorError(null)
     setVisionFrame(frame)
-    if (frame.diagnostics) {
-      setDiagnostics(frame.diagnostics)
-    } else {
-      setDiagnostics({
-        face: { status: 'error', lastInferenceMs: null, error: 'Stale worker detected. Hard-refresh the page (Ctrl+Shift+R).' },
-        hands: { status: 'error', lastInferenceMs: null, error: 'Stale worker detected. Hard-refresh the page (Ctrl+Shift+R).' },
-        objects: { status: 'error', lastInferenceMs: null, error: 'Stale worker detected. Hard-refresh the page (Ctrl+Shift+R).' }
-      })
+    setDetectorStatus(current => current === 'running' ? current : 'running')
+
+    const now = performance.now()
+    const flaggedCount = frame.objects.filter(o => o.flagged).length
+    const prev = lastPanelCounts.current
+    const countsChanged =
+      prev.faces !== frame.faces.length
+      || prev.hands !== frame.hands.length
+      || prev.objects !== frame.objects.length
+      || prev.flagged !== flaggedCount
+    if (countsChanged || now - lastPanelSyncMs.current >= 250) {
+      lastPanelSyncMs.current = now
+      lastPanelCounts.current = {
+        faces: frame.faces.length,
+        hands: frame.hands.length,
+        objects: frame.objects.length,
+        flagged: flaggedCount
+      }
+      setPanelFrame(frame)
     }
-    setDetectorStatus('running')
+
+    if (frame.personChanges.length > 0) {
+      setPeopleChange(frame.personChanges.map(change => (
+        `Person ${change.id + 1} ${change.type} ${change.type === 'entered' ? 'view' : 'the view'}`
+      )).join(' · '))
+      if (peopleChangeTimeout.current !== null) window.clearTimeout(peopleChangeTimeout.current)
+      peopleChangeTimeout.current = window.setTimeout(() => setPeopleChange(null), 2500)
+    }
 
     const kinds: EventKind[] = []
     if (frame.faces.length === 0) {
@@ -146,12 +173,15 @@ export default function Monitor() {
     }
 
     let cancelled = false
-    const detector = new MediaPipeVisionDetector()
     setVisionFrame(null)
+    setPanelFrame(null)
+    lastPanelSyncMs.current = 0
+    lastPanelCounts.current = { faces: -1, hands: -1, objects: -1, flagged: -1 }
     setDiagnostics({
       face: { status: 'loading', lastInferenceMs: null, error: null },
       hands: { status: 'loading', lastInferenceMs: null, error: null },
-      objects: { status: 'loading', lastInferenceMs: null, error: null }
+      objects: { status: 'loading', lastInferenceMs: null, error: null },
+      initializationMs: 0
     })
     setDetectorStatus('initializing')
     detector.start(
@@ -159,7 +189,7 @@ export default function Monitor() {
       readyDiag => {
         if (cancelled) return
         setDiagnostics(readyDiag)
-        setDetectorStatus('ready')
+        setDetectorStatus(current => current === 'initializing' ? 'ready' : current)
       },
       frame => { if (!cancelled) stepLive(frame, elapsedRef.current) },
       error => {
@@ -169,7 +199,8 @@ export default function Monitor() {
         setDiagnostics({
           face: { status: 'error', lastInferenceMs: null, error: error.message },
           hands: { status: 'error', lastInferenceMs: null, error: error.message },
-          objects: { status: 'error', lastInferenceMs: null, error: error.message }
+          objects: { status: 'error', lastInferenceMs: null, error: error.message },
+          initializationMs: 0
         })
         setDetectorStatus('error')
         setDetectorError(error.message)
@@ -181,7 +212,7 @@ export default function Monitor() {
       window.clearInterval(clockId)
       detector.stop()
     }
-  }, [mode, video, camera.stream, retryToken, stepLive, closeOpen])
+  }, [mode, video, camera.stream, detector, retryToken, stepLive, closeOpen])
 
   const switchMode = (nextMode: Mode) => {
     if (nextMode === mode) return
@@ -191,7 +222,11 @@ export default function Monitor() {
     setDismissed([])
     setSample(null)
     setVisionFrame(null)
+    setPanelFrame(null)
+    lastPanelSyncMs.current = 0
+    lastPanelCounts.current = { faces: -1, hands: -1, objects: -1, flagged: -1 }
     setDetectorError(null)
+    setPeopleChange(null)
     setDiagnostics(null)
     detectorProcessedFrame.current = false
     setDetectorStatus('idle')
@@ -202,8 +237,18 @@ export default function Monitor() {
   const active = events.filter(event => (
     event.durationSec === null && !dismissed.includes(event.id)
   ))
-  const faceCount = mode === 'sample' ? sample?.faceCount ?? null : visionFrame?.faces.length ?? null
-  const hasFlaggedObject = mode === 'live' && Boolean(visionFrame?.objects.some(o => o.flagged))
+  const activePanelFrame = panelFrame ?? visionFrame
+  const faceCount = mode === 'sample'
+    ? sample?.faceCount ?? null
+    : diagnostics?.face.status === 'error'
+      ? null
+      : activePanelFrame?.faces.length ?? null
+  const handCount = diagnostics?.hands.status === 'ready' ? activePanelFrame?.hands.length ?? null : null
+  const objectCount = diagnostics?.objects.status === 'ready' ? activePanelFrame?.objects.length ?? null : null
+  const flaggedObjectCount = diagnostics?.objects.status === 'ready'
+    ? activePanelFrame?.objects.filter(o => o.flagged).length ?? 0
+    : 0
+  const hasFlaggedObject = mode === 'live' && flaggedObjectCount > 0
   const worst = hasFlaggedObject
     ? 'alarm'
     : faceCount === null
@@ -214,11 +259,11 @@ export default function Monitor() {
           ? 'caution'
           : 'ink'
 
-  const livePoseSample: SampleFrame | null = visionFrame
+  const livePoseSample: SampleFrame | null = activePanelFrame
     ? {
-        faceCount: visionFrame.faces.length,
-        yaw: visionFrame.faces[0]?.pose?.yaw ?? 0,
-        pitch: visionFrame.faces[0]?.pose?.pitch ?? 0
+        faceCount: activePanelFrame.faces.length,
+        yaw: activePanelFrame.faces[0]?.pose?.yaw ?? 0,
+        pitch: activePanelFrame.faces[0]?.pose?.pitch ?? 0
       }
     : null
 
@@ -229,7 +274,9 @@ export default function Monitor() {
       : detectorStatus === 'ready'
         ? 'Detector ready; waiting for the first camera frame…'
         : detectorStatus === 'initializing'
-          ? 'Loading local face, hand, and object models…'
+            ? (diagnostics?.loadingStage || 'Loading the local face model and shared WASM runtime…')
+        : detectorStatus === 'running' && diagnostics?.face.status === 'error'
+            ? 'Face detection failed; checking other available local detectors.'
           : 'Starting the local vision detector…'
   const waitingTitle = mode === 'sample' ? 'Starting sample data' : 'Waiting for detector'
 
@@ -309,10 +356,15 @@ export default function Monitor() {
             </span>
             <span className="tnum absolute bottom-5 right-6 rounded-full bg-ink/70 px-2.5 py-1 text-xs font-semibold text-chalk">{mmss(elapsed)} elapsed</span>
           </Viewfinder>
-          {mode === 'live' && detectorStatus === 'error' && (
+          {mode === 'live' && (detectorStatus === 'error' || Object.values(diagnostics ?? {}).some(state => (
+            typeof state === 'object' && state.status === 'error'
+          ))) && (
             <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-alarm/10 px-3.5 py-2.5 text-sm text-alarm">
-              <span>Visual tracking failed: {detectorError || 'Unknown detector error.'}</span>
-              <Button variant="secondary" onClick={() => setRetryToken(token => token + 1)}>Retry detector</Button>
+              <span>{detectorError || 'One or more local detectors failed. Other ready detectors can continue.'}</span>
+              <Button variant="secondary" onClick={() => {
+                detector.dispose()
+                setRetryToken(token => token + 1)
+              }}>Retry detector</Button>
             </div>
           )}
           <div className="space-y-2.5">
@@ -322,14 +374,20 @@ export default function Monitor() {
 
         <div className="space-y-4">
           <FaceStatus faceCount={faceCount} waitingNote={waiting} waitingTitle={waitingTitle} />
+          {mode === 'live' && peopleChange && (
+            <p aria-live="polite" className="rounded-lg bg-sky-600/10 px-3 py-2 text-sm text-sky-900">{peopleChange}</p>
+          )}
           <HeadPose frame={mode === 'sample' ? sample : livePoseSample} />
-          {mode === 'live' && <VisualTrackingCard frame={visionFrame} />}
+          {mode === 'live' && <VisualTrackingCard frame={activePanelFrame} />}
           {mode === 'live' && (
             <DiagnosticsPanel
-              diagnostics={diagnostics}
-              faceCount={visionFrame ? visionFrame.faces.length : null}
-              handCount={visionFrame ? visionFrame.hands.length : null}
-              objectCount={visionFrame ? visionFrame.objects.length : null}
+              diagnostics={activePanelFrame?.diagnostics ?? diagnostics}
+              faceCount={faceCount}
+              handCount={handCount}
+              objectCount={objectCount}
+              flaggedObjectCount={flaggedObjectCount}
+              fps={activePanelFrame?.fps ?? null}
+              inferenceMs={activePanelFrame?.inferenceMs ?? null}
             />
           )}
           <div className="panel grid grid-cols-2 divide-x divide-y divide-line p-1 text-center sm:grid-cols-4 sm:divide-y-0">

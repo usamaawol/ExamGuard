@@ -1,10 +1,11 @@
+import { memo } from 'react'
 import { Flag } from 'lucide-react'
 import type { SessionEvent } from '../types'
 import { EVENT_META } from './eventMeta'
 import { toneSoft, Badge } from './ui'
 import { dur, mmss } from '../lib/format'
 
-export function Timeline({ events, newestFirst = false }: { events: SessionEvent[]; newestFirst?: boolean }) {
+export const Timeline = memo(function Timeline({ events, newestFirst = false }: { events: SessionEvent[]; newestFirst?: boolean }) {
   const list = [...events].sort((a, b) => (newestFirst ? b.startSec - a.startSec : a.startSec - b.startSec))
   if (!list.length) {
     return (
@@ -36,7 +37,7 @@ export function Timeline({ events, newestFirst = false }: { events: SessionEvent
       })}
     </ol>
   )
-}
+})
 
 /** Whole-session strip: each flag is a mark positioned at its moment in the exam. */
 export function SessionStrip({ events, totalSec }: { events: SessionEvent[]; totalSec: number }) {

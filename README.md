@@ -36,8 +36,10 @@ All runtime WASM files and ML models are self-hosted under `public/mediapipe/` (
 
 - **Approximate gaze**: Monocular webcam iris-offset estimation is uncalibrated and sensitive to lighting, glasses, and head angle; it is not used to raise misconduct flags.
 - **Hand tracking**: Tracks hand landmarks and left/right classification visually; normal hand movement is not treated as misconduct.
-- **Object detection**: `efficientdet_lite0.tflite` supports COCO classes (`cell phone`, `book`, `laptop`) at medium size, but small, heavily angled, or occluded items and loose paper notes have lower recall.
-- **CPU/WASM budget**: Running all three models on CPU uses staggered cadences (`FaceLandmarker` every frame, `HandLandmarker` every 1–2 frames, `ObjectDetector` every 2–3 frames) and adaptive downscaling (`640px` → `512px`) to keep the UI responsive.
+- **Object labels**: The app's EfficientDet-Lite0 COCO allowlist is `cell phone`, `book`, and `laptop`. Its COCO label set does not include tablets or loose paper as distinct categories. TensorFlow.js COCO-SSD also uses COCO classes, so swapping to it would not add those labels; those objects require a locally bundled model trained for them. Small, angled, or occluded items also have lower recall.
+- **Object confirmation**: Object candidates must be detected in two consecutive object-inference passes before a phone alert is raised. Book and laptop detections are shown as observations, not flagged as misconduct.
+- **CPU/WASM budget**: The face model starts first; hand and object models load afterward with model assets fetched in parallel where safe. Inference is serialized in the worker and scheduled by priority: face every submitted frame, hands about every 2 frames, and objects about every 3 frames on a normally loaded device. Cadence backs off when measured frame time rises; hand/object results are retained between passes, object detections have stable IDs, and input is reduced from 640px to 512px only under high latency.
+- **Session reuse**: The loaded worker is retained by the session provider when navigating away from the monitor, and disposed when the app session ends or a retry is requested. Model inference remains local and camera tracks stop when leaving Live Monitor.
 
 ## Testing
 
@@ -47,7 +49,7 @@ All runtime WASM files and ML models are self-hosted under `public/mediapipe/` (
    npm run test:unit
    ```
 
-2. **Worker E2E test** (loads the built worker, WASM, and all 3 real MediaPipe models in headless Chromium; requires `npm run build` first and a local `chromium`/`google-chrome` binary):
+2. **Worker E2E benchmark** (loads the built worker, WASM, and all 3 real MediaPipe models in headless Chromium; measures face-ready and all-model startup, uncapped worker throughput, and per-detector inference latency on blank 640×360 frames; requires `npm run build` first and a local `chromium`/`google-chrome` binary):
 
    ```bash
    npm run build && npm run test:e2e
@@ -59,4 +61,4 @@ All runtime WASM files and ML models are self-hosted under `public/mediapipe/` (
    npm test
    ```
 
-> Note: Automated tests verify pipeline logic, overlay rendering, WASM/model loading, and worker inference execution. Real-world detection recall on live camera feeds still requires physical webcam testing in a browser.
+> Note: Automated tests verify tracking logic, pipeline rendering, WASM/model loading, and real-model inference timing on blank frames. They do not measure face/object recall or validate one/two/four-person scenes, hands, phones, tablets, laptops, books, or papers. Those accuracy checks require labeled image fixtures or physical camera testing; benchmark timings are not detection-accuracy claims.

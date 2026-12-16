@@ -58,37 +58,98 @@ const mime = {
 const probeHtml = `<!doctype html><html><body><script>
 (async () => {
   const report = (tag, data) => fetch('/__report', { method: 'POST', body: JSON.stringify({ tag, data }) }).catch(() => {});
-  try {
-    const w = new Worker('/assets/${workerFile}', { type: 'module' });
-    w.onerror = (e) => report('WORKER_ERROR', e.message || String(e));
-    let count = 0;
-    w.onmessage = async (ev) => {
-      const msg = ev.data;
-      await report('MSG_' + msg.type, msg);
-      if (msg.type === 'ready') {
-        for (let i = 1; i <= 4; i++) {
-          const c = document.createElement('canvas');
-          c.width = 640; c.height = 360;
-          const ctx = c.getContext('2d');
-          ctx.fillStyle = '#ddd'; ctx.fillRect(0, 0, 640, 360);
-          const bmp = await createImageBitmap(c);
-          w.postMessage({ type: 'frame', bitmap: bmp, timestampMs: i * 100 }, [bmp]);
-        }
-      } else if (msg.type === 'result') {
-        count++;
-        if (count >= 4) await report('DONE', { count });
+  const startedAt = performance.now();
+  const frameLimit = 32;
+  const records = [];
+  let faceReadyMs = null;
+  let modelsReadyMs = null;
+  let startedFrames = false;
+  let previousInferenceAt = { face: null, hands: null, objects: null };
+  const latencies = { face: [], hands: [], objects: [] };
+  const w = new Worker('/assets/${workerFile}', { type: 'module' });
+  w.onerror = (e) => report('FAIL', { error: e.message || 'Worker failed' });
+  const sendFrame = async () => {
+    const c = document.createElement('canvas');
+    c.width = 640; c.height = 360;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#ddd'; ctx.fillRect(0, 0, 640, 360);
+    const bmp = await createImageBitmap(c);
+    w.postMessage({ type: 'frame', bitmap: bmp, timestampMs: performance.now(), generation: 1 }, [bmp]);
+  };
+  const startBenchmark = async (diagnostics) => {
+    if (startedFrames || !['face', 'hands', 'objects'].every(key => diagnostics[key].status === 'ready')) return;
+    startedFrames = true;
+    modelsReadyMs = performance.now() - startedAt;
+    await sendFrame();
+  };
+  w.onmessage = async (ev) => {
+    const msg = ev.data;
+    if (msg.type === 'ready') {
+      faceReadyMs = performance.now() - startedAt;
+      if (msg.diagnostics.face.status === 'error') {
+        await report('FAIL', { error: msg.diagnostics.face.error });
       }
+      await startBenchmark(msg.diagnostics);
+      return;
+    }
+    if (msg.type === 'diagnostics') {
+      const failed = ['face', 'hands', 'objects'].find(key => msg.diagnostics[key].status === 'error');
+      if (failed) {
+        await report('FAIL', { error: failed + ': ' + msg.diagnostics[failed].error });
+        return;
+      }
+      await startBenchmark(msg.diagnostics);
+      return;
+    }
+    if (msg.type === 'error') {
+      await report('FAIL', { error: msg.message });
+      return;
+    }
+    if (msg.type !== 'result') return;
+    const receivedAt = performance.now();
+    records.push({ frame: msg.frame, receivedAt });
+    for (const key of ['face', 'hands', 'objects']) {
+      const state = msg.frame.diagnostics[key];
+      const observedAt = state.lastInferenceAtMs ?? state.lastInferenceMs;
+      if (observedAt !== previousInferenceAt[key]) {
+        if (state.lastInferenceMs !== null) latencies[key].push(state.lastInferenceMs);
+        previousInferenceAt[key] = observedAt;
+      }
+    }
+    if (records.length < frameLimit) {
+      await sendFrame();
+      return;
+    }
+    const warm = records.slice(4);
+    const percentile = (values, quantile) => {
+      const sorted = [...values].sort((a, b) => a - b);
+      return sorted.length ? sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * quantile) - 1)] : null;
     };
-    w.postMessage({ type: 'initialize' });
-  } catch (err) {
-    await report('EXC', err.message);
-  }
-})();
+    const elapsedMs = warm[warm.length - 1].receivedAt - warm[0].receivedAt;
+    const last = records[records.length - 1].frame;
+    const detectorLatencies = Object.fromEntries(Object.entries(latencies).map(([key, values]) => [
+      key,
+      { p50: percentile(values, 0.5), p95: percentile(values, 0.95) }
+    ]));
+    await report('PASS', {
+      faceReadyMs: Math.round(faceReadyMs),
+      allModelsReadyMs: Math.round(modelsReadyMs),
+      measuredFrames: warm.length,
+      workerThroughputFps: Number(((warm.length - 1) * 1000 / elapsedMs).toFixed(2)),
+      totalInferenceMedianMs: percentile(warm.map(item => item.frame.inferenceMs), 0.5),
+      totalInferenceP95Ms: percentile(warm.map(item => item.frame.inferenceMs), 0.95),
+      detectorLatencyMs: detectorLatencies,
+      statuses: Object.fromEntries(['face', 'hands', 'objects'].map(key => [key, last.diagnostics[key].status]))
+    });
+  };
+  w.postMessage({ type: 'initialize' });
+})().catch(err => fetch('/__report', {
+  method: 'POST',
+  body: JSON.stringify({ tag: 'FAIL', data: { error: err.message } })
+}));
 </script></body></html>`
 
 let chrome
-let readyDiag = null
-const results = []
 
 function cleanup() {
   try { chrome?.kill() } catch {}
@@ -106,22 +167,18 @@ const srv = http.createServer((req, res) => {
     req.on('data', c => { body += c })
     req.on('end', () => {
       const parsed = JSON.parse(body)
-      if (parsed.tag === 'MSG_ready') readyDiag = parsed.data.diagnostics
-      if (parsed.tag === 'MSG_result') results.push(parsed.data.frame)
       res.writeHead(200)
       res.end('ok')
-      if (parsed.tag === 'DONE' || parsed.tag === 'WORKER_ERROR' || parsed.tag === 'EXC' || parsed.tag === 'MSG_error') {
+      if (parsed.tag === 'PASS' || parsed.tag === 'FAIL') {
         cleanup()
-        assert.ok(readyDiag, 'Worker must emit ready diagnostics')
-        assert.equal(readyDiag.face.status, 'ready', `Face failed: ${readyDiag.face.error}`)
-        assert.equal(readyDiag.hands.status, 'ready', `Hands failed: ${readyDiag.hands.error}`)
-        assert.equal(readyDiag.objects.status, 'ready', `Objects failed: ${readyDiag.objects.error}`)
-        assert.equal(results.length, 4, 'Must receive 4 frame results')
-        const last = results[results.length - 1]
-        assert.equal(typeof last.diagnostics.face.lastInferenceMs, 'number')
-        assert.equal(typeof last.diagnostics.hands.lastInferenceMs, 'number')
-        assert.equal(typeof last.diagnostics.objects.lastInferenceMs, 'number')
-        console.log('ALL_CHROMIUM_WORKER_E2E_PASSED', last.diagnostics)
+        if (parsed.tag === 'FAIL') throw new Error(parsed.data.error)
+        assert.ok(parsed.data.faceReadyMs >= 0, 'Face model startup time must be measured')
+        assert.ok(parsed.data.allModelsReadyMs >= parsed.data.faceReadyMs, 'Total model initialization time must be measured')
+        assert.ok(parsed.data.workerThroughputFps > 0, 'Worker throughput must be measured')
+        assert.ok(typeof parsed.data.detectorLatencyMs.face.p50 === 'number', 'Face inference latency must be measured')
+        assert.ok(typeof parsed.data.detectorLatencyMs.hands.p50 === 'number', 'Hand inference latency must be measured')
+        assert.ok(typeof parsed.data.detectorLatencyMs.objects.p50 === 'number', 'Object inference latency must be measured')
+        console.log('REAL_MODEL_BENCHMARK', parsed.data)
         process.exit(0)
       }
     })
@@ -148,5 +205,5 @@ srv.listen(0, '127.0.0.1', () => {
     console.error('E2E_TIMEOUT')
     cleanup()
     process.exit(1)
-  }, 15000)
+  }, 30000)
 })

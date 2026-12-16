@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import { AlertTriangle, CheckCircle2, CircleDashed, Eye, EyeOff, Hand, Smartphone, Users, X } from 'lucide-react'
 import type { SampleFrame, SubsystemState, VisionDiagnostics, VisionFrame } from '../lib/detector'
 import { PITCH_LIMIT, YAW_LIMIT } from '../lib/detector'
@@ -6,7 +7,7 @@ import type { EventKind } from '../types'
 import { EVENT_META } from './eventMeta'
 import { mmss } from '../lib/format'
 
-export function FaceStatus({ faceCount, waitingNote, waitingTitle = 'Waiting for detector' }: { faceCount: number | null; waitingNote: string; waitingTitle?: string }) {
+export const FaceStatus = memo(function FaceStatus({ faceCount, waitingNote, waitingTitle = 'Waiting for detector' }: { faceCount: number | null; waitingNote: string; waitingTitle?: string }) {
   let tone: Tone = 'neutral', title = waitingTitle, body = waitingNote
   let Icon = CircleDashed
   if (faceCount !== null) {
@@ -26,7 +27,7 @@ export function FaceStatus({ faceCount, waitingNote, waitingTitle = 'Waiting for
       </div>
     </div>
   )
-}
+})
 
 function Gauge({ label, value, limit, ends }: { label: string; value: number | null; limit: number; ends: [string, string] }) {
   const range = 45
@@ -49,7 +50,7 @@ function Gauge({ label, value, limit, ends }: { label: string; value: number | n
   )
 }
 
-export function HeadPose({ frame }: { frame: SampleFrame | null }) {
+export const HeadPose = memo(function HeadPose({ frame }: { frame: SampleFrame | null }) {
   const on = frame && frame.faceCount === 1
   return (
     <div className="panel space-y-5 p-4">
@@ -58,14 +59,16 @@ export function HeadPose({ frame }: { frame: SampleFrame | null }) {
       <Gauge label="Up and down" value={on ? frame!.pitch : null} limit={PITCH_LIMIT} ends={['Down', 'Up']} />
     </div>
   )
-}
+})
 
-export function VisualTrackingCard({ frame }: { frame: VisionFrame | null }) {
+export const VisualTrackingCard = memo(function VisualTrackingCard({ frame }: { frame: VisionFrame | null }) {
   const faces = frame?.faces ?? []
   const singleFace = faces.length === 1 ? faces[0] : null
   const gazeDir = singleFace?.gaze?.direction ?? null
   const hands = frame?.hands ?? []
   const objects = frame?.objects ?? []
+  const handStatus = frame?.diagnostics.hands.status
+  const objectStatus = frame?.diagnostics.objects.status
   const roll = singleFace?.pose?.roll ?? null
 
   return (
@@ -85,6 +88,11 @@ export function VisualTrackingCard({ frame }: { frame: VisionFrame | null }) {
               ? `Gaze: ${faces.map(f => `P${f.id + 1} ${f.gaze?.direction ?? '–'}`).join(', ')}`
               : `Gaze: ${gazeDir ? gazeDir : '–'}`}
           </p>
+          {faces.length > 1 && (
+            <p className="text-xs text-graphite">
+              {`Head: ${faces.map(f => `P${f.id + 1} ${f.pose?.direction ?? '–'}`).join(', ')}`}
+            </p>
+          )}
           <p className="text-xs text-graphite">Webcam gaze estimation is approximate and uncalibrated.</p>
         </div>
       </div>
@@ -93,7 +101,11 @@ export function VisualTrackingCard({ frame }: { frame: VisionFrame | null }) {
         <Hand size={16} className="mt-0.5 shrink-0 text-emerald-600" />
         <div>
           <p className="font-semibold">
-            {hands.length === 0
+            {!frame || handStatus === 'loading'
+              ? 'Hand detector loading'
+              : handStatus === 'error'
+                ? 'Hand detector unavailable'
+                : hands.length === 0
               ? 'No hands in frame'
               : `${hands.length} ${hands.length === 1 ? 'hand' : 'hands'}: ${hands.map(h => h.handedness).join(', ')}`}
           </p>
@@ -105,16 +117,20 @@ export function VisualTrackingCard({ frame }: { frame: VisionFrame | null }) {
         <Smartphone size={16} className="mt-0.5 shrink-0 text-graphite" />
         <div>
           <p className="font-semibold">
-            {objects.length === 0
-              ? 'No phones or materials detected'
-              : objects.map(o => `${o.label} (${Math.round(o.score * 100)}%)`).join(', ')}
+            {!frame || objectStatus === 'loading'
+              ? 'Object detector loading'
+              : objectStatus === 'error'
+                ? 'Object detector unavailable'
+                : objects.length === 0
+                  ? 'No phones or materials detected in the latest scan'
+                  : objects.map(o => `${o.label} #${o.id + 1} (${Math.round(o.score * 100)}%)${!o.confirmed ? ' · confirming' : o.isNew ? ' · new' : ''}`).join(', ')}
           </p>
-          <p className="text-xs text-graphite">Checks locally for mobile phones, books, and laptops.</p>
+          <p className="text-xs text-graphite">Local COCO labels: cell phones, laptops, monitors (tv), books, keyboards, mice, remotes. Detections are observations, not proof.</p>
         </div>
       </div>
     </div>
   )
-}
+})
 
 const bannerCls: Record<Tone, string> = { alarm: 'border-alarm/40 bg-alarm/10', caution: 'border-caution/40 bg-caution/10', neutral: 'border-line bg-ink/5', ok: '' }
 
@@ -153,16 +169,22 @@ const statusLabel: Record<SubsystemState['status'], { text: string; tone: Tone }
   error: { text: 'Error', tone: 'alarm' }
 }
 
-export function DiagnosticsPanel({
+export const DiagnosticsPanel = memo(function DiagnosticsPanel({
   diagnostics,
   faceCount,
   handCount,
-  objectCount
+  objectCount,
+  flaggedObjectCount = 0,
+  fps,
+  inferenceMs
 }: {
   diagnostics: VisionDiagnostics | null
   faceCount: number | null
   handCount: number | null
   objectCount: number | null
+  flaggedObjectCount?: number
+  fps: number | null
+  inferenceMs: number | null
 }) {
   const rows: Array<{ name: string; state: SubsystemState | null; count?: string }> = [
     {
@@ -178,13 +200,52 @@ export function DiagnosticsPanel({
     {
       name: 'Object detector',
       state: diagnostics?.objects ?? null,
-      count: objectCount === null ? undefined : `${objectCount} detected`
+      count: objectCount === null ? undefined : flaggedObjectCount > 0 ? `${objectCount} (${flaggedObjectCount} flagged)` : `${objectCount} detected`
     }
   ]
+  const states = rows.map(row => row.state)
+  const completedModels = states.filter(state => state?.status === 'ready' || state?.status === 'error').length
+  const readyModels = states.filter(state => state?.status === 'ready').length
+  const allSettled = states.every(state => state?.status === 'ready' || state?.status === 'error')
+  const perfMeta: { label: string; tone: Tone } = inferenceMs === null
+    ? { label: 'Waiting', tone: 'neutral' }
+    : inferenceMs <= 55
+      ? { label: 'Optimal', tone: 'ok' }
+      : inferenceMs <= 110
+        ? { label: 'Moderate load', tone: 'caution' }
+        : { label: 'High load', tone: 'alarm' }
 
   return (
     <div className="panel space-y-2.5 p-4" aria-label="Detector diagnostics">
-      <h3 className="font-display text-base font-bold">Detector diagnostics</h3>
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h3 className="font-display text-base font-bold">Detector diagnostics</h3>
+        <span className="tnum text-xs text-graphite">
+          {allSettled ? `Models initialized in ${((diagnostics?.initializationMs ?? 0) / 1000).toFixed(2)}s` : `Loading models ${completedModels}/3`}
+        </span>
+      </div>
+      {!allSettled && (
+        <div className="space-y-1">
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-ink/10">
+            <div
+              className="h-full rounded-full bg-ok transition-[width] duration-300"
+              style={{ width: `${Math.max(10, Math.round((completedModels / 3) * 100))}%` }}
+            />
+          </div>
+          {diagnostics?.loadingStage && (
+            <p className="text-[11px] text-graphite">{diagnostics.loadingStage}</p>
+          )}
+        </div>
+      )}
+      <div className="grid grid-cols-2 gap-2 rounded-lg bg-ink/[0.03] px-2.5 py-2 text-xs sm:grid-cols-4">
+        <span>People <strong className="tnum">{faceCount ?? '—'}</strong></span>
+        <span>Hands <strong className="tnum">{handCount ?? '—'}</strong></span>
+        <span>Objects <strong className="tnum">{objectCount ?? '—'}</strong></span>
+        <span>FPS <strong className="tnum">{fps === null ? '—' : fps.toFixed(1)}</strong></span>
+        <div className="col-span-2 flex flex-wrap items-center justify-between gap-2 sm:col-span-4">
+          <span>Overall inference <strong className="tnum">{inferenceMs === null ? '—' : `${inferenceMs} ms`}</strong> · {readyModels}/3 models ready</span>
+          <Badge tone={perfMeta.tone}>{perfMeta.label}</Badge>
+        </div>
+      </div>
       <div className="space-y-2 text-xs">
         {rows.map(row => {
           const meta = statusLabel[row.state?.status ?? 'idle']
@@ -209,4 +270,4 @@ export function DiagnosticsPanel({
       </div>
     </div>
   )
-}
+})

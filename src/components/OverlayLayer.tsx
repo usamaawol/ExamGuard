@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import type { VisionFrame } from '../lib/detector'
 
 const FACE_COLORS = ['#71e6a3', '#60a5fa', '#f2c14e', '#f472b6']
@@ -35,7 +36,7 @@ function MirroredLabel({
   )
 }
 
-export function OverlayLayer({ frame }: { frame: VisionFrame }) {
+export const OverlayLayer = memo(function OverlayLayer({ frame }: { frame: VisionFrame }) {
   const { frameWidth, frameHeight, faces, hands, objects } = frame
   if (frameWidth <= 0 || frameHeight <= 0) return null
 
@@ -70,14 +71,12 @@ export function OverlayLayer({ frame }: { frame: VisionFrame }) {
                 vectorEffect="non-scaling-stroke"
               />
 
-              {faces.length > 1 && (
-                <MirroredLabel
-                  x={box.x + box.width}
-                  y={Math.max(16, box.y - 4)}
-                  text={`Person ${face.id + 1}`}
-                  bg={color}
-                />
-              )}
+              <MirroredLabel
+                x={box.x + box.width}
+                y={Math.max(16, box.y - 4)}
+                text={`Person ${face.id + 1}`}
+                bg={color}
+              />
 
               {/* Subtle facial oval & eye landmarks */}
               {ovalPoints.map((pt, i) => (
@@ -173,10 +172,10 @@ export function OverlayLayer({ frame }: { frame: VisionFrame }) {
         })}
 
         {/* Objects: bounding boxes, labels, and center tracking dots */}
-        {objects.map((obj, idx) => {
+        {objects.map(obj => {
           const stroke = obj.flagged ? '#ff8a7e' : '#38bdf8'
           return (
-            <g key={`obj-${obj.label}-${idx}`}>
+            <g key={`obj-${obj.id}`}>
               <rect
                 x={obj.box.x}
                 y={obj.box.y}
@@ -194,7 +193,7 @@ export function OverlayLayer({ frame }: { frame: VisionFrame }) {
               <MirroredLabel
                 x={Math.min(frameWidth, Math.max(90, obj.box.x + obj.box.width))}
                 y={Math.min(frameHeight - 6, Math.max(16, obj.box.y - 4))}
-                text={`${obj.label} ${Math.round(obj.score * 100)}%`}
+                text={`${obj.label} #${obj.id + 1} ${Math.round(obj.score * 100)}%`}
                 bg={stroke}
               />
             </g>
@@ -203,4 +202,4 @@ export function OverlayLayer({ frame }: { frame: VisionFrame }) {
       </g>
     </svg>
   )
-}
+})

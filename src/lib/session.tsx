@@ -1,5 +1,6 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { useCamera } from './useCamera'
+import { MediaPipeVisionDetector } from './detector'
 import type { Candidate, SessionSummary } from '../types'
 import { sampleSummary } from '../data/mock'
 
@@ -12,6 +13,7 @@ interface Ctx {
   candidate: Candidate
   setCandidate: (c: Candidate) => void
   camera: ReturnType<typeof useCamera>
+  detector: MediaPipeVisionDetector
   summary: SessionSummary | null
   finish: (s: SessionSummary) => void
   openSampleReport: () => void
@@ -35,8 +37,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [route, setRoute] = useState<Route>(fromHash)
   const [candidate, setCandidate] = useState<Candidate>(empty)
   const [summary, setSummary] = useState<SessionSummary | null>(null)
+  const [detector] = useState(() => new MediaPipeVisionDetector())
   const camera = useCamera()
   const previousRoute = useRef(route)
+
+  useEffect(() => () => detector.dispose(), [detector])
 
   const go = useCallback((r: Route) => {
     window.location.hash = `/${r}`
@@ -55,12 +60,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     previousRoute.current = route
   }, [route, camera.stop, camera.stream])
 
-  const finish = (s: SessionSummary) => { camera.stop(); setSummary(s); go('summary') }
+  const finish = (s: SessionSummary) => { detector.dispose(); camera.stop(); setSummary(s); go('summary') }
   const openSampleReport = () => { setSummary(sampleSummary); go('summary') }
   const reset = () => { camera.stop(); setCandidate(empty); setSummary(null); go('welcome') }
 
   return (
-    <SessionCtx.Provider value={{ route, go, candidate, setCandidate, camera, summary, finish, openSampleReport, reset }}>
+    <SessionCtx.Provider value={{ route, go, candidate, setCandidate, camera, detector, summary, finish, openSampleReport, reset }}>
       {children}
     </SessionCtx.Provider>
   )
